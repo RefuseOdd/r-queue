@@ -1,0 +1,10 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "target": "ES2022",
+    "module": "Node16",
+    "types": ["node", "@hogwartsmp/types/server"],
+    "skipLibCheck": true
+  },
+  "include": ["src", "test"]
+}

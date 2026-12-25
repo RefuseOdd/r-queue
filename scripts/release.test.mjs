@@ -1,0 +1,139 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  mkdtempSync,
+  readFileSync,
+  mkdirSync,
+  writeFileSync,
+  rmSync,
+  existsSync,
+} from "node:fs";
+import { join, dirname } from "node:path";
+import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import JSZip from "jszip";
+import { pack, filename, checksum, presets } from "./release.mjs";
+
+const bytes = readFileSync("release/" + filename);
+const zip = await JSZip.loadAsync(bytes, { checkCRC32: true });
+const files = [
+  "package.json",
+  "dist/server.js",
+  "LICENSE",
+  "THIRD-PARTY.txt",
+  "README.md",
+  "docs/operations.md",
+  "CHANGELOG.md",
+  ...presets.map((id) => "presets/" + id + ".json"),
+].map((path) => "r-queue/" + path);
+assert.deepEqual(Object.keys(zip.files).sort(), files.sort());
+test("the release is reproducible and includes dependency notices", async () => {
+  assert.equal(
+    readFileSync("release/SHA256SUMS.txt", "utf8"),
+    checksum(bytes) + "  " + filename + "\n",
+  );
+  assert.equal(checksum(await pack()), checksum(bytes));
+  const notices = await zip.file("r-queue/THIRD-PARTY.txt").async("string");
+  for (const name of [
+    "discord.js",
+    "@sapphire/snowflake",
+    "@sapphire/async-queue",
+    "zod",
+    "undici",
+  ])
+    assert.ok(notices.includes(name + " "));
+  const manifest = JSON.parse(
+    await zip.file("r-queue/package.json").async("string"),
+  );
+  assert.equal(manifest.license, "MIT");
+  assert.deepEqual(manifest.mafiahub.serverScripts, ["dist/server.js"]);
+  assert.equal(manifest.devDependencies, undefined);
+});
+async function install(dir) {
+  for (const path of files) {
+    const file = join(dir, "resources", path);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, await zip.file(path).async("nodebuffer"));
+  }
+}
+function boot(dir, capacity) {
+  writeFileSync(
+    join(dir, "server.json"),
+    JSON.stringify({
+      maxplayers: capacity,
+      "pending-connections": capacity + 258,
+    }),
+  );
+  const result = spawnSync(
+    process.execPath,
+    [
+      "-e",
+      `
+ const events=global.Events=new (require("node:events").EventEmitter)();
+ global.PlayerManager={getAll:()=>[]};
+ global.Exports={register:()=>{}};
+ require("./resources/r-queue/dist/server.js");
+ events.emit("consoleCommand","rqueue",["doctor"]);
+ events.emit("resourceStop","r-queue");
+ `,
+    ],
+    {
+      cwd: dir,
+      env: { SystemRoot: process.env.SystemRoot || "", PATH: process.env.PATH },
+      encoding: "utf8",
+      timeout: 10000,
+    },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout + result.stderr;
+}
+test("a fresh installation starts without npm and preserves owner data on replacement", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "rq-install-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  await install(dir);
+  assert.match(boot(dir, 2), /OK capacity 2/);
+  const config = join(dir, "data/r-queue/config.json");
+  const data = join(dir, "data/r-queue/access.json");
+  const original = readFileSync(config);
+  const saved = JSON.stringify({ links: {}, grants: [] });
+  writeFileSync(data, saved);
+  await install(dir);
+  assert.match(boot(dir, 100), /OK capacity 100/);
+  assert.deepEqual(readFileSync(config), original);
+  assert.equal(readFileSync(data, "utf8"), saved);
+  assert.ok(!existsSync(join(dir, "node_modules")));
+});
+for (const preset of presets)
+  test("packaged preset " + preset + " validates before use", async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "rq-preset-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    await install(dir);
+    const data = join(dir, "data/r-queue");
+    mkdirSync(data, { recursive: true });
+    const config = join(data, "config.json");
+    const template = readFileSync(
+      join(dir, "resources/r-queue/presets/" + preset + ".json"),
+      "utf8",
+    );
+    writeFileSync(config, template);
+    if (preset !== "public") assert.match(boot(dir, 2), /CLOSED.*discord/);
+    writeFileSync(
+      config,
+      template
+        .replaceAll("REPLACE_GUILD_ID", "100000000000000001")
+        .replace(/REPLACE_\w*ROLE_ID/g, "100000000000000002"),
+    );
+    for (const capacity of [2, 100]) {
+      const log = boot(dir, capacity);
+      assert.match(log, new RegExp("OK capacity " + capacity));
+      const policy = {
+        members: "guild member",
+        "role-restricted": "role restricted",
+        public: "public",
+        supporters: "public",
+      }[preset];
+      assert.ok(log.includes("access " + policy));
+      if (preset !== "public")
+        assert.match(log, /FAIL Set R_QUEUE_DISCORD_TOKEN/);
+    }
+  });

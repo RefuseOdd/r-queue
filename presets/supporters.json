@@ -1,0 +1,9 @@
+{
+  "queueName": "R Queue",
+  "discord": {
+    "guildId": "REPLACE_GUILD_ID",
+    "roles": {
+      "REPLACE_SUPPORTER_ROLE_ID": 50
+    }
+  }
+}

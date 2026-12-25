@@ -9,10 +9,15 @@ type Core = {
     } | null;
   };
   groups: {
-    staff(
+    staff?: (
       player: Player,
       rules: { key: string; minimumGrade: number }[],
-    ): Promise<boolean>;
+    ) => Promise<boolean>;
+    has?: (
+      player: Player,
+      key: string,
+      minimumGrade?: number,
+    ) => Promise<boolean>;
   };
   tickets?: { required(): boolean; list(): unknown[] };
 };
@@ -97,12 +102,15 @@ export function staff(
     const permissions = Imports.get("hmp-admin").permissions as {
       has(player: Player, key: string): Promise<boolean>;
     };
-    if (
-      !(await permissions.has(player, "admin.view")) ||
-      !(await core().groups.staff(player, [
-        { key: "admin", minimumGrade: Math.max(levels.view, levels[right]) },
-      ]))
-    )
+    const grade = Math.max(levels.view, levels[right]);
+    const groups = core().groups;
+    const inGroup =
+      typeof groups.staff === "function"
+        ? await groups.staff(player, [{ key: "admin", minimumGrade: grade }])
+        : typeof groups.has === "function"
+          ? await groups.has(player, "admin", grade)
+          : false;
+    if (!(await permissions.has(player, "admin.view")) || !inGroup)
       throw new Notice("You do not have permission for this action.");
     verify();
   }

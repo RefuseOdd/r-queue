@@ -4,52 +4,18 @@ const { tmpdir } = require("node:os");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
 const root = resolve(process.argv[2], "resources");
-const { createUiService } = require(join(root, "hmp-ui/server/ui.ts"));
 const { createPermissions } = require(
   join(root, "hmp-admin/server/permissions.ts"),
 );
-const ui = createUiService({ logger: console });
-const answers = [
-  "waiting",
-  "row0",
-  "boost",
-  { reason: "Waiting test" },
-  "confirm",
-  "row0",
-  "unboost",
-  { reason: "Undo test" },
-  "confirm",
-  null,
-  "history",
-  "log0",
-  "confirm",
-  "back",
-  "online",
-  "row1",
-  "grant",
-  { priority: 50, minutes: 30, reason: "demo" },
-  "confirm",
-  null,
-  "pause",
-  { minutes: 1, reason: "demo" },
-  "confirm",
-  "resume",
-  { reason: "demo" },
-  "confirm",
-  null,
-];
+const emitted = [];
 const player = {
   id: 1,
   accountId: "ab".repeat(16),
   nickname: "Staff",
+  connected: true,
   sendChat: console.error,
   emit(event, raw) {
-    if (event !== "hmp-ui:request") return;
-    const { id, payload } = JSON.parse(raw);
-    console.log(payload.title);
-    assert.ok(answers.length);
-    const result = answers.shift();
-    queueMicrotask(() => assert.ok(ui.onResponse(player, { id, result })));
+    emitted.push({ event, data: JSON.parse(raw) });
   },
 };
 const target = { id: 2, accountId: "cd".repeat(16), nickname: "Player" };
@@ -104,11 +70,11 @@ const queue = {};
 const resources = {
   "r-queue": queue,
   "hmp-core": core,
-  "hmp-ui": ui,
   "hmp-admin": { permissions },
   "hmp-mysql": db,
 };
 global.Events = new EventEmitter();
+Events.onClient = Events.on;
 global.PlayerManager = { getAll: () => [player, target] };
 global.Exports = { register: (name, value) => (queue[name] = value) };
 global.Imports = { get: (name) => resources[name] };
@@ -119,6 +85,18 @@ writeFileSync(
   "server.json",
   JSON.stringify({ maxplayers: 2, "pending-connections": 260 }),
 );
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+const last = (name) => emitted.findLast((row) => row.event === name)?.data;
+
+async function act(payload) {
+  Events.emit("rq:prepare", player, payload);
+  await flush();
+  const prompt = last("rq:confirm");
+  assert.ok(prompt && prompt.token);
+  Events.emit("rq:confirm", player, { token: prompt.token, ok: true });
+  await flush();
+}
+
 async function test() {
   try {
     require("../dist/server.js");
@@ -131,8 +109,42 @@ async function test() {
       reject: () => {},
     });
     Events.emit("chatCommand", player, "/queueadmin", "queueadmin", []);
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.deepEqual(answers, []);
+    await flush();
+    const initial = last("rq:state");
+    assert.equal(initial.waiting.length, 1);
+    assert.equal(initial.online.length, 2);
+    await act({
+      action: "boost",
+      id: initial.waiting[0].id,
+      online: false,
+      session: initial.waiting[0].session,
+      reason: "Waiting test",
+    });
+    await act({
+      action: "unboost",
+      id: initial.waiting[0].id,
+      online: false,
+      session: initial.waiting[0].session,
+      reason: "Undo test",
+    });
+    Events.emit("rq:history", player, { cursor: null });
+    await flush();
+    assert.equal(last("rq:history").rows.length, 1);
+    const onlineTarget = initial.online.find(
+      (row) => row.id === target.accountId,
+    );
+    await act({
+      action: "grant",
+      id: onlineTarget.id,
+      online: true,
+      session: onlineTarget.session,
+      priority: 50,
+      minutes: 30,
+      reason: "demo",
+    });
+    await act({ action: "pause", minutes: 1, reason: "demo" });
+    await act({ action: "resume", reason: "demo" });
+    Events.emit("rq:close", player);
     assert.equal(queue.control.inspect(target.accountId).manual.priority, 50);
     assert.equal(queue.control.status().paused, false);
     assert.deepEqual(outcomes, Array(5).fill("completed"));

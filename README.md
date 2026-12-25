@@ -4,12 +4,12 @@ R Queue manages joins when an ArcaneMP server is full. Players see their lane po
 
 The queue runs on its own. You can give supporters priority through Discord roles or a store, reserve slots for staff and let disconnected players rejoin sooner. When both regular lanes are busy, two priority players get in for every standard player by default.
 
-## Download alpha.3
+## Download alpha.4
 
-- [Standalone queue](https://github.com/RefuseOdd/r-queue/releases/download/v0.1.0-alpha.3/r-queue-0.1.0-alpha.3.zip) is required on every server using R Queue.
-- [Foundations add-on](https://github.com/RefuseOdd/r-queue/releases/download/v0.1.0-alpha.3/r-queue-foundations-0.1.0-alpha.3.zip) adds `/queueadmin` and one-join boosts. Install it alongside the matching standalone queue.
+- [Standalone queue](https://github.com/RefuseOdd/r-queue/releases/download/v0.1.0-alpha.4/r-queue-0.1.0-alpha.4.zip) is required on every server using R Queue.
+- [Foundations add-on](https://github.com/RefuseOdd/r-queue/releases/download/v0.1.0-alpha.4/r-queue-foundations-0.1.0-alpha.4.zip) adds the `/queueadmin` dashboard and one-join boosts. Install it alongside the matching standalone queue.
 
-[Release notes and checksums](https://github.com/RefuseOdd/r-queue/releases/tag/v0.1.0-alpha.3) | [Build from source](#build-from-source)
+[Release notes and checksums](https://github.com/RefuseOdd/r-queue/releases/tag/v0.1.0-alpha.4) | [Build from source](#build-from-source)
 
 ## Install
 
@@ -26,7 +26,7 @@ If you see `CLOSED`, the queue is blocking joins. Fix the reported problem and r
 
 On a Foundations server, type `/queueadmin` in game. Staff can search waiting and online players, grant or revoke manual priority, unlink Discord accounts, pause admissions and review staff history.
 
-**To boost someone for one join**, open **Waiting players**, select the player, check the account ID and choose **Boost to front**. Enter a reason and confirm. Choose **Remove boost** to undo it while the player is waiting.
+**To boost someone for one join**, open **Waiting**, select the player, check the account ID and choose **Boost to front**. Enter a reason and confirm. Choose **Remove boost** to undo it while the player is waiting.
 
 Boosted players get the next eligible slots in the order staff boosted them. A boost leaves the player's usual rank alone. It can't bypass Discord checks, a pause or reserved slots. Joining, disconnecting or restarting clears it.
 
@@ -76,7 +76,7 @@ See the [console reference](docs/operations.md#console) for `rqueue grant`, `rqu
 Use Git and Node.js 22.20 or newer. We tested the build on 22.20.0 and 24.14.1. To reproduce the published ZIPs and checksums, build the release tag. The standalone ZIP includes documentation that can change on `main`.
 
 ```sh
-git clone --branch v0.1.0-alpha.3 https://github.com/RefuseOdd/r-queue.git
+git clone --branch v0.1.0-alpha.4 https://github.com/RefuseOdd/r-queue.git
 cd r-queue
 npm ci
 npm run release
@@ -84,10 +84,10 @@ npm run release
 
 The build runs the tests and writes these files to `release/`.
 
-- `r-queue-0.1.0-alpha.3.zip` - standalone queue, required on every server using R Queue
-- `r-queue-foundations-0.1.0-alpha.3.zip` - optional staff menu
+- `r-queue-0.1.0-alpha.4.zip` - standalone queue, required on every server using R Queue
+- `r-queue-foundations-0.1.0-alpha.4.zip` - optional staff dashboard
 - `SHA256SUMS.txt` - checksums for both ZIPs
 
-Follow the [install steps](#install) using the ZIPs you need. [Alpha.1](https://github.com/RefuseOdd/r-queue/releases/tag/v0.1.0-alpha.1) passed a startup check on ArcaneMP 1.19.3. We tested the alpha.3 staff menu with simulated players and database responses. Verify permissions, MySQL writes and multiplayer joins on a private server before opening it to players.
+Follow the [install steps](#install) using the ZIPs you need. [Alpha.1](https://github.com/RefuseOdd/r-queue/releases/tag/v0.1.0-alpha.1) passed a startup check on ArcaneMP 1.19.3. We tested the alpha.4 staff dashboard with simulated players, database responses and UI checks. Verify permissions, MySQL writes and multiplayer joins on a private server before opening it to players.
 
 [MIT licence](LICENSE) | [Changelog](CHANGELOG.md)

@@ -19,6 +19,7 @@ import {
   presets,
   addonFile,
   packAddon,
+  pages,
 } from "./release.mjs";
 
 const bytes = readFileSync("release/" + filename);
@@ -152,16 +153,23 @@ for (const preset of presets)
         assert.match(log, /FAIL Set R_QUEUE_DISCORD_TOKEN/);
     }
   });
-test("Foundations ships separately with only the server script and documentation", async (t) => {
+test("Foundations ships separately with its own screens", async (t) => {
   const bytes = readFileSync("release/" + addonFile);
   assert.equal(checksum(await packAddon()), checksum(bytes));
   const addon = await JSZip.loadAsync(bytes, { checkCRC32: true });
   const root = "r-queue-foundations/";
   assert.deepEqual(
     Object.keys(addon.files).sort(),
-    ["LICENSE", "README.md", "dist/server.js", "package.json"].map(
-      (file) => root + file,
-    ),
+    [
+      "LICENSE",
+      "README.md",
+      "dist/client.js",
+      "dist/server.js",
+      "package.json",
+      ...pages.map((file) => "ui/" + file),
+    ]
+      .map((file) => root + file)
+      .sort(),
   );
   const manifest = JSON.parse(
     await addon.file(root + "package.json").async("string"),
@@ -172,10 +180,12 @@ test("Foundations ships separately with only the server script and documentation
     JSON.parse(await zip.file("r-queue/package.json").async("string")).version,
   );
   assert.deepEqual(manifest.mafiahub.serverScripts, ["dist/server.js"]);
-  assert.equal(manifest.mafiahub.clientScripts, undefined);
+  assert.deepEqual(manifest.mafiahub.clientScripts, ["dist/client.js"]);
+  for (const file of manifest.mafiahub.files)
+    assert.ok(addon.file(root + file), file);
   assert.deepEqual(
     manifest.mafiahub.resourceDependencies.map((d) => d.name),
-    ["r-queue", "hmp-core", "hmp-admin", "hmp-mysql", "hmp-ui"],
+    ["r-queue", "hmp-core", "hmp-admin", "hmp-mysql"],
   );
   const dir = mkdtempSync(join(tmpdir(), "rq-addon-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -187,7 +197,7 @@ test("Foundations ships separately with only the server script and documentation
     process.execPath,
     [
       "-e",
-      'global.Events=new (require("node:events").EventEmitter)();require("./server.js"); Events.emit("resourceStop","r-queue-foundations")',
+      'global.Events=new (require("node:events").EventEmitter)();Events.onClient=Events.on;global.PlayerManager={getAll:()=>[]};require("./server.js"); Events.emit("resourceStop","r-queue-foundations")',
     ],
     { cwd: dir, encoding: "utf8", timeout: 10000 },
   );

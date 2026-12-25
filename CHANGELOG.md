@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-alpha.4
+
+- `/queueadmin` now uses its own dashboard in the shared R theme and no longer needs `hmp-ui`.
+- Live-updating Waiting, Online and History views with search, inline actions, modal confirmations and Esc to close.
+
 ## 0.1.0-alpha.3
 
 - Staff can boost a waiting player for one join or undo the boost in `/queueadmin`. Both actions require a reason and appear in staff history.

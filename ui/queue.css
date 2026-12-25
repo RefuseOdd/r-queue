@@ -1,0 +1,8 @@
+.hist .row { grid-template-columns: minmax(0, 1fr) 11rem 19rem }
+.pager { display: flex; gap: 1rem }
+.pager .btn { width: auto; min-width: 11rem }
+.hint { margin: -.8rem 0 1.8rem; color: var(--subtle); font-size: 1.35rem }
+.err { margin: -.6rem 0 1.4rem; color: var(--bright); font-size: 1.35rem }
+.warnbar { margin: 0 1.4rem 1rem 2rem; padding: .9rem 1.4rem; border: 1px solid var(--hair); background: #c9b07a14; color: var(--bright); font-size: 1.35rem }
+.list-err { margin: 0 1.4rem 1rem 2rem }
+.list .cap { padding: 1.2rem 2rem; color: var(--subtle); font-size: 1.35rem }

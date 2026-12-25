@@ -1,45 +1,46 @@
 import type { Change, Control } from "../control";
 import { diagnose } from "./diagnostics";
 import { database } from "./audit";
+import type {
+  HistoryPage,
+  PlayerRow,
+  PrepareInput,
+  Prompt,
+  Snapshot,
+  WaitingRow,
+} from "./screens";
 import { core, Notice, queue, type Staff, type Right } from "./staff";
 
-type Option = { id: string; title: string; description?: string };
-type UI = {
-  context(
-    player: Player,
-    menu: { title: string; description: string; options: Option[] },
-  ): Promise<string | null>;
-  input(
-    player: Player,
-    dialog: { title: string; fields: object[] },
-  ): Promise<Record<string, unknown> | null>;
-  alert(
-    player: Player,
-    dialog: { title: string; content: string; cancel: boolean },
-  ): Promise<string | null>;
-  notify(player: Player, message: { title: string; description: string }): void;
-};
 type Account = ReturnType<Control["inspect"]>;
 type Status = ReturnType<Control["status"]>;
+type Pending = {
+  token: number;
+  right: Right;
+  change: Change;
+  before: Account | Status;
+  online: boolean;
+  session?: string;
+  reason: string;
+};
+
 const pageSize = 12;
+const listed = 300;
+const labels: Record<string, [title: string, button: string]> = {
+  pause: ["Pause joins", "Pause"],
+  resume: ["Resume joins", "Resume"],
+  boost: ["Boost to front", "Boost"],
+  unboost: ["Remove boost", "Remove"],
+  grant: ["Grant timed priority", "Grant priority"],
+  permanent: ["Grant permanent priority", "Grant priority"],
+  revoke: ["Remove manual priority", "Remove"],
+  unlink: ["Unlink Discord", "Unlink"],
+};
 const clean = (value: string) =>
   value
     .replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, " ")
     .trim();
-const option = (id: string, title: string, description?: string) => ({
-  id,
-  title,
-  description,
-});
-const number = (name: string, label: string, max: number) => ({
-  type: "number",
-  name,
-  label,
-  min: 1,
-  max,
-  step: 1,
-  required: true,
-});
+const sentence = (text: string) => text[0].toUpperCase() + text.slice(1);
+
 function integer(input: unknown, max: number) {
   if (typeof input !== "number" && typeof input !== "string")
     throw new Notice("Enter a number.");
@@ -78,8 +79,36 @@ function timestamp(value: string | number | null) {
   return value !== null &&
     String(value).trim() &&
     Number.isFinite(date.getTime())
-    ? date.toISOString()
+    ? date.toISOString().slice(0, 16).replace("T", " ") + " UTC"
     : "Time unavailable";
+}
+function formatDetails(request: Change) {
+  if (request.action === "grant")
+    return (
+      "Rank " +
+      request.priority +
+      (request.minutes
+        ? " for " + request.minutes + " minutes"
+        : " permanently")
+    );
+  if (request.action === "boost" || request.action === "unboost")
+    return "Queue entry " + request.entry;
+  if (request.action === "pause") return request.minutes + " minutes";
+  return "";
+}
+function brief(data: Account) {
+  return {
+    linked: data.linked,
+    rank: data.rank,
+    manual: data.manual
+      ? {
+          priority: data.manual.priority,
+          expiresAt: data.manual.expiresAt,
+          active: data.manual.active,
+          expired: data.manual.expired,
+        }
+      : null,
+  };
 }
 export function ticketWarning() {
   const tickets = core().tickets;
@@ -88,23 +117,11 @@ export function ticketWarning() {
     ? "Ticketed joins unsupported. Results may survive rejection or expire after 15 minutes."
     : "";
 }
-export function panel(
-  player: Player,
-  staff: Staff,
-  audit: ReturnType<typeof database>,
-) {
-  function ui() {
-    staff.verify();
-    return Imports.get("hmp-ui") as UI;
-  }
-  async function menu(title: string, description: string, options: Option[]) {
-    const choice = await ui().context(player, { title, description, options });
-    await staff.authorize();
-    return options.some((row) => row.id === choice) ? choice : null;
-  }
-  async function show(title: string, content: string) {
-    await ui().alert(player, { title, content, cancel: false });
-  }
+export function panel(staff: Staff, audit: ReturnType<typeof database>) {
+  let pending: Pending | null = null;
+  let busy = false;
+  let serial = 0;
+
   function targets(online: boolean) {
     if (online)
       return PlayerManager.getAll()
@@ -113,91 +130,196 @@ export function panel(
           id: p.accountId.toLowerCase(),
           name: clean(p.nickname ?? ""),
           session: p.id + ":" + (core().sessions.get(p)?.connectedAt ?? ""),
-          detail: "Online",
         }));
     return queue()
       .list()
       .map((row) => ({
         id: row.id,
-        name: row.unverifiedNickname,
+        name: clean(row.unverifiedNickname),
+        lane: row.lane,
+        position: row.position,
+        waitSeconds: row.waitSeconds,
         session: String(row.entry),
-        detail:
-          row.lane +
-          (row.position ? " #" + row.position : "") +
-          " / rank " +
-          row.rank +
-          " / " +
-          row.waitSeconds +
-          "s",
       }));
   }
-  async function edit(
-    action: string,
-    before: Account | Status,
-    online = false,
-    session?: string,
-  ) {
+
+  async function snapshot(): Promise<Snapshot> {
+    await staff.authorize();
+    const api = queue();
+    const status = api.status();
+    const settings = api.settings();
+    const [history, control, boost, grant, unlink] = await Promise.all([
+      staff.allowed("history"),
+      staff.allowed("control"),
+      staff.allowed("boost"),
+      staff.allowed("grant"),
+      staff.allowed("unlink"),
+    ]);
+    await staff.authorize();
+    const allWaiting = targets(false) as {
+      id: string;
+      name: string;
+      lane: string;
+      position: number;
+      waitSeconds: number;
+      session: string;
+    }[];
+    const allOnline = targets(true);
+    const waiting: WaitingRow[] = allWaiting.slice(0, listed).map((row) => {
+      const info = api.inspect(row.id);
+      return {
+        ...row,
+        ...brief(info),
+        boosted: !!info.selection?.boosted,
+      };
+    });
+    const online: PlayerRow[] = allOnline.slice(0, listed).map((row) => ({
+      ...row,
+      ...brief(api.inspect(row.id)),
+    }));
+    const warning = ticketWarning();
+    return {
+      actor: staff.actor,
+      rights: { history, control, boost, grant, unlink },
+      status: {
+        online: status.online,
+        admitting: status.admitting,
+        waiting: status.waiting,
+        peakWaiting: status.peakWaiting,
+        paused: status.paused,
+        remaining: status.remaining,
+        capacity: settings.capacity,
+      },
+      waiting,
+      online,
+      totalWaiting: allWaiting.length,
+      totalOnline: allOnline.length,
+      warning,
+    };
+  }
+
+  async function history(cursor?: unknown): Promise<HistoryPage> {
+    await staff.authorize("history");
+    const bound =
+      cursor === undefined || cursor === null || cursor === ""
+        ? undefined
+        : typeof cursor === "string"
+          ? cursor
+          : null;
+    if (bound === null) throw new Notice("Invalid history page.");
+    const rows = await audit.history(bound);
+    await staff.authorize("history");
+    return {
+      cursor: bound ?? null,
+      more: rows.length > pageSize,
+      rows: rows.slice(0, pageSize).map((row) => {
+        let change = "";
+        try {
+          change = formatDetails(JSON.parse(row.request) as Change);
+        } catch {}
+        return {
+          id: row.id,
+          title: labels[row.action]?.[0] ?? row.action,
+          outcome: sentence(row.outcome),
+          when: timestamp(row.recorded),
+          change,
+          staff: row.actor,
+          player: row.target ?? "Whole server",
+          reason: row.reason,
+        };
+      }),
+    };
+  }
+
+  async function prepare(input: PrepareInput): Promise<Prompt> {
+    if (busy) throw new Notice("A change is already in progress.");
+    const rawAction = typeof input?.action === "string" ? input.action : "";
+    if (!Object.hasOwn(labels, rawAction)) throw new Notice("Unknown action.");
+    const online = input.online === true;
+    const isServer = rawAction === "pause" || rawAction === "resume";
     const right: Right =
-      action === "boost" || action === "unboost"
+      rawAction === "boost" || rawAction === "unboost"
         ? "boost"
-        : action === "unlink"
+        : rawAction === "unlink"
           ? "unlink"
-          : "id" in before
-            ? "grant"
-            : "control";
-    await staff.authorize(right);
-    const fields: object[] = [];
-    if (action === "pause")
-      fields.push(number("minutes", "Pause for how many minutes?", 60));
-    if (action === "grant" || action === "permanent")
-      fields.push(number("priority", "Priority rank", 100));
-    if (action === "grant")
-      fields.push(number("minutes", "Duration in minutes", 525600));
-    fields.push({
-      name: "reason",
-      label: "Reason for the audit log (160 characters)",
-      required: true,
-      type: "text",
-    });
-    const input = await ui().input(player, {
-      title: "Queue / " + action,
-      fields,
-    });
-    if (!input) return;
+          : isServer
+            ? "control"
+            : "grant";
     await staff.authorize(right);
     const reason = typeof input.reason === "string" ? clean(input.reason) : "";
     if (!reason || reason.length > 160)
       throw new Notice("Enter a reason of 1 to 160 characters.");
+    const api = queue();
+    let before: Account | Status;
     let change: Change;
     let summary: string;
-    if ("id" in before) {
-      const id = before.id;
+    let session: string | undefined;
+    let action = rawAction;
+
+    if (isServer) {
+      before = api.status();
+      if (action === "pause") {
+        change = { action, minutes: integer(input.minutes, 60) };
+        summary =
+          "Nobody can join, including staff, for " +
+          change.minutes +
+          " minutes. " +
+          ticketWarning();
+      } else {
+        change = { action: "resume" };
+        summary = "Players in the queue can join again.";
+      }
+    } else {
+      const id =
+        typeof input.id === "string" ? input.id.trim().toLowerCase() : "";
+      if (!/^[a-f0-9]{32}$/.test(id))
+        throw new Notice("Select a player first.");
       if (id === staff.actor)
         throw new Notice("Another administrator must change your account.");
+      session = typeof input.session === "string" ? input.session : "";
+      if (
+        !targets(online).some((row) => row.id === id && row.session === session)
+      )
+        throw new Notice(
+          "Player left this list or reconnected. Select them again.",
+        );
+      before = api.inspect(id);
       if (action === "boost" || action === "unboost") {
         if (
           online ||
           !before.selection ||
           String(before.selection.entry) !== session
         )
-          throw new Notice("Queue entry changed. Reopen /queueadmin.");
+          throw new Notice("Queue entry changed. Select them again.");
+        if (before.selection.boosted !== (action === "unboost"))
+          throw new Notice("Boost state already changed.");
         change = { action, id, entry: before.selection.entry };
         summary =
           action === "boost"
             ? "Move to the front for this join, behind earlier boosts. Access checks and reserved slots still apply."
             : "Remove the boost and restore normal queue order for this join.";
-      } else if (action === "unlink" || action === "revoke") {
+      } else if (action === "unlink") {
+        if (!before.linked) throw new Notice("Discord is not linked.");
         change = { action, id };
         summary =
-          action === "unlink"
-            ? "Unlink Discord. Verify ownership first. This can remove access, role priority and the player's queue place."
-            : "Revoke the manual grant only. Other priority sources still apply.";
-      } else if (action === "grant" || action === "permanent") {
+          "Unlink Discord. Verify ownership first. This can remove access, role priority and the player's queue place.";
+      } else if (action === "revoke") {
+        if (!before.manual?.active)
+          throw new Notice("No manual priority to remove.");
+        change = { action, id };
+        summary =
+          "Revoke the manual grant only. Other priority sources still apply.";
+      } else {
         const priority = integer(input.priority, 100);
-        const minutes =
-          action === "permanent" ? null : integer(input.minutes, 525600);
+        const blank =
+          action === "permanent" ||
+          input.minutes === undefined ||
+          input.minutes === null ||
+          String(input.minutes).trim() === "";
+        const minutes = blank ? null : integer(input.minutes, 525600);
+        action = minutes === null ? "permanent" : "grant";
         change = { action: "grant", id, priority, minutes };
-        const settings = queue().settings();
+        const settings = api.settings();
         summary =
           "Set manual rank " +
           priority +
@@ -205,342 +327,112 @@ export function panel(
           (settings.reserved && priority >= settings.reservePriority
             ? " This qualifies for reserved slots."
             : "");
-      } else return;
+      }
       summary += "\nAccount " + id + "\n" + rank(before);
-    } else if (action === "pause") {
-      change = { action, minutes: integer(input.minutes, 60) };
-      summary =
-        "Pause all admissions, including staff, for " +
-        change.minutes +
-        " minutes. " +
-        ticketWarning();
-    } else if (action === "resume") {
-      change = { action };
-      summary = "Resume admissions now.";
-    } else return;
-    if (
-      (await ui().alert(player, {
-        title: "Confirm queue change",
-        content: summary + "\nReason: " + reason,
-        cancel: true,
-      })) !== "confirm"
-    )
-      return;
-    await staff.authorize(right);
-    const auditId = await audit.begin(staff.actor, change, reason, before);
-    let current: Account | Status;
-    let after: Account | Status;
+    }
+    const [title, submit] = labels[action];
+    const token = ++serial;
+    pending = { token, right, change, before, online, session, reason };
+    return {
+      token,
+      title: title + "?",
+      submit,
+      text: summary + "\nReason: " + reason,
+    };
+  }
+
+  async function confirm(token: unknown, ok: unknown): Promise<string | null> {
+    if (busy || !pending || pending.token !== token) return null;
+    const item = pending;
+    pending = null;
+    if (ok !== true) return null;
+    busy = true;
     try {
-      await staff.authorize(right);
-      if (
-        "id" in before &&
-        !targets(online).some(
-          (row) => row.id === before.id && row.session === session,
-        )
-      )
-        throw new Notice(
-          "Player left this list or reconnected. Run /queueadmin and select them again.",
-        );
-      const api = queue();
-      current = "id" in before ? api.inspect(before.id) : api.status();
-      after = api.change(change, before.revision);
-    } catch (error) {
-      if (!(error instanceof Notice))
-        console.error(
-          "R Queue Foundations: change refused",
-          auditId,
-          diagnose(error),
-        );
+      await staff.authorize(item.right);
+      const auditId = await audit.begin(
+        staff.actor,
+        item.change,
+        item.reason,
+        item.before,
+      );
+      let current: Account | Status;
+      let after: Account | Status;
+      const before = item.before;
       try {
-        await audit.finish(auditId);
+        await staff.authorize(item.right);
+        if (
+          "id" in before &&
+          !targets(item.online).some(
+            (row) => row.id === before.id && row.session === item.session,
+          )
+        )
+          throw new Notice(
+            "Player left this list or reconnected. Select them again.",
+          );
+        const api = queue();
+        current = "id" in before ? api.inspect(before.id) : api.status();
+        after = api.change(item.change, before.revision);
+      } catch (error) {
+        if (!(error instanceof Notice))
+          console.error(
+            "R Queue Foundations: change refused",
+            auditId,
+            diagnose(error),
+          );
+        try {
+          await audit.finish(auditId);
+        } catch (failure) {
+          console.error(
+            "R Queue Foundations: refused change has pending audit record",
+            auditId,
+            diagnose(failure),
+          );
+        }
+        throw error instanceof Notice
+          ? error
+          : new Notice(
+              "Change refused. Check the queue console and try again.",
+            );
+      }
+      try {
+        await audit.finish(auditId, after, current);
       } catch (failure) {
         console.error(
-          "R Queue Foundations: refused change has pending audit record",
+          "R Queue Foundations: applied change has pending audit record",
           auditId,
+          JSON.stringify({
+            before: recovery(current),
+            after: recovery(after),
+          }),
           diagnose(failure),
         );
-      }
-      throw error instanceof Notice
-        ? error
-        : new Notice(
-            "Change refused. Check the queue console and reopen /queueadmin.",
-          );
-    }
-    try {
-      await audit.finish(auditId, after, current);
-    } catch (failure) {
-      console.error(
-        "R Queue Foundations: applied change has pending audit record",
-        auditId,
-        JSON.stringify({ before: recovery(current), after: recovery(after) }),
-        diagnose(failure),
-      );
-      throw new Notice(
-        "Change applied. Audit record " +
-          auditId +
-          " is still pending. Check the database before retrying.",
-      );
-    }
-    ui().notify(player, {
-      title: "Queue updated",
-      description:
-        change.action === "boost"
-          ? "Boosted for this join."
-          : change.action === "unboost"
-            ? "Boost removed."
-            : "id" in after
-              ? rank(after)
-              : after.paused
-                ? "Admissions paused"
-                : "Admissions resumed",
-    });
-  }
-  async function inspect(
-    { id, session }: { id: string; session: string },
-    online: boolean,
-  ) {
-    const data = queue().inspect(id);
-    const manual = data.manual;
-    const details = manual?.active
-      ? "Manual rank " +
-        manual.priority +
-        (manual.expired
-          ? " (expired)"
-          : manual.expiresAt
-            ? " until " + new Date(manual.expiresAt).toISOString()
-            : " (permanent)")
-      : "No manual grant";
-    const options = [option("back", "Back")];
-    if (
-      !online &&
-      id !== staff.actor &&
-      data.selection &&
-      String(data.selection.entry) === session &&
-      (await staff.allowed("boost"))
-    ) {
-      options.push(
-        data.selection.boosted
-          ? option("unboost", "Remove boost")
-          : option(
-              "boost",
-              "Boost to front",
-              "This join only. Earlier boosts go first.",
-            ),
-      );
-    }
-    if (id !== staff.actor && (await staff.allowed("grant"))) {
-      options.push(
-        option("grant", "Grant timed priority"),
-        option("permanent", "Grant permanent priority"),
-      );
-      if (manual?.active) options.push(option("revoke", "Revoke manual grant"));
-    }
-    if (id !== staff.actor && data.linked && (await staff.allowed("unlink")))
-      options.push(option("unlink", "Unlink Discord"));
-    const choice = await menu(
-      "Account " + id,
-      rank(data) +
-        " " +
-        details +
-        (online
-          ? ". Changes affect the next join."
-          : data.selection?.boosted
-            ? ". Boosted for this join."
-            : ""),
-      options,
-    );
-    if (choice && choice !== "back") await edit(choice, data, online, session);
-  }
-  async function browse(online: boolean) {
-    let page = 0,
-      search = "";
-    while (true) {
-      await staff.authorize();
-      const rows = targets(online).filter((row) =>
-        (row.name + " " + row.id).toLowerCase().includes(search),
-      );
-      page = Math.min(page, Math.max(0, Math.ceil(rows.length / pageSize) - 1));
-      const slice = rows.slice(page * pageSize, (page + 1) * pageSize);
-      const options = slice.map((row, i) =>
-        option(
-          "row" + i,
-          row.name.slice(0, 54) || "Unnamed",
-          row.detail + " / " + row.id,
-        ),
-      );
-      if (page) options.push(option("prev", "Previous page"));
-      if ((page + 1) * pageSize < rows.length)
-        options.push(option("next", "Next page"));
-      options.push(
-        option("find", "Search by name or account"),
-        option("refresh", "Refresh"),
-      );
-      if (search) options.push(option("clear", "Clear search"));
-      const choice = await menu(
-        (online ? "Online" : "Waiting") + " (" + rows.length + ")",
-        "Page " +
-          (page + 1) +
-          ". Nicknames are unverified. Check the account ID.",
-        options,
-      );
-      if (!choice) return;
-      if (choice === "next") page++;
-      if (choice === "prev") page--;
-      if (choice === "clear") {
-        page = 0;
-        search = "";
-      }
-      if (choice === "find") {
-        const input = await ui().input(player, {
-          title: "Search players",
-          fields: [
-            { name: "query", type: "text", label: "Name or account ID" },
-          ],
-        });
-        if (typeof input?.query === "string") {
-          page = 0;
-          search = clean(input.query).toLowerCase();
-        }
-      }
-      if (choice.startsWith("row"))
-        await inspect(slice[Number(choice.slice(3))], online);
-    }
-  }
-  async function history() {
-    const cursors: string[] = [];
-    while (true) {
-      await staff.authorize("history");
-      const rows = await audit.history(cursors.at(-1));
-      await staff.authorize("history");
-      const options = rows
-        .slice(0, pageSize)
-        .map((r, i) =>
-          option(
-            "log" + i,
-            r.action + " / " + r.outcome + " / " + timestamp(r.recorded),
-            r.reason,
-          ),
-        );
-      if (cursors.length) options.push(option("prev", "Previous page"));
-      if (rows.length > pageSize) options.push(option("next", "Next page"));
-      options.push(option("back", "Back"));
-      const choice = await menu(
-        "Staff history",
-        "Only changes made through this menu.",
-        options,
-      );
-      if (!choice || choice === "back") return;
-      if (choice === "prev") cursors.pop();
-      if (choice === "next") cursors.push(rows[pageSize - 1].id);
-      if (choice.startsWith("log")) {
-        await staff.authorize("history");
-        const row = rows[Number(choice.slice(3))];
-        const request = JSON.parse(row.request) as Change;
-        const details =
-          request.action === "grant"
-            ? "Rank " +
-              request.priority +
-              (request.minutes
-                ? " for " + request.minutes + " minutes"
-                : " permanently")
-            : request.action === "boost" || request.action === "unboost"
-              ? "Queue entry " + request.entry
-              : request.action === "pause"
-                ? request.minutes + " minutes"
-                : "";
-        await show(
-          row.action + " / " + row.outcome,
-          "Staff: " +
-            row.actor +
-            "\nTarget: " +
-            (row.target ?? "Server") +
-            "\n" +
-            [timestamp(row.recorded), details, row.reason]
-              .filter(Boolean)
-              .join("\n"),
+        throw new Notice(
+          "Change applied. Audit record " +
+            auditId +
+            " is still pending. Check the database before retrying.",
         );
       }
+      return item.change.action === "boost"
+        ? "Boosted for this join."
+        : item.change.action === "unboost"
+          ? "Boost removed."
+          : "id" in after
+            ? rank(after)
+            : after.paused
+              ? "Joins paused."
+              : "Joins resumed.";
+    } finally {
+      busy = false;
     }
   }
-  return async function open() {
-    while (true) {
-      await staff.authorize();
-      const api = queue(),
-        status = api.status(),
-        settings = api.settings();
-      const options = [
-        option("waiting", "Waiting players"),
-        option("online", "Online players"),
-        option("health", "Diagnostics"),
-        option("settings", "Queue settings"),
-        option("refresh", "Refresh"),
-      ];
-      if (await staff.allowed("control"))
-        options.splice(
-          2,
-          0,
-          status.paused
-            ? option("resume", "Resume admissions")
-            : option("pause", "Pause admissions"),
-        );
-      if (await staff.allowed("history"))
-        options.push(option("history", "Staff history"));
-      const counts = new Map<string, number>();
-      const roster = api.list();
-      for (const { lane } of roster)
-        counts.set(lane, (counts.get(lane) ?? 0) + 1);
-      const lanes = Array.from(
-        counts,
-        ([name, total]) => total + " " + name,
-      ).join(", ");
-      const summary =
-        status.online +
-        "/" +
-        settings.capacity +
-        " online, " +
-        status.admitting +
-        " joining, " +
-        roster.length +
-        " waiting. " +
-        (status.paused
-          ? "Paused" +
-            (status.remaining === null ? "" : " (" + status.remaining + "s)")
-          : "Open");
-      const choice = await menu(
-        "Queue management",
-        [
-          summary,
-          lanes,
-          "This session: " +
-            status.admitted +
-            " admitted, " +
-            status.rejected +
-            " rejected, " +
-            status.peakWaiting +
-            " peak waiting.",
-          ticketWarning(),
-        ]
-          .filter(Boolean)
-          .join("\n"),
-        options,
-      );
-      if (!choice) return;
-      if (choice === "waiting" || choice === "online")
-        await browse(choice === "online");
-      if (choice === "history") await history();
-      if (choice === "health")
-        await show(
-          "Diagnostics",
-          [...queue().doctor(), ticketWarning()].join("\n"),
-        );
-      if (choice === "settings")
-        await show(
-          "Queue settings",
-          Object.entries(settings)
-            .map(([k, v]) => k + ": " + v)
-            .join("\n"),
-        );
-      if (choice === "pause" || choice === "resume") await edit(choice, status);
-    }
+
+  return {
+    snapshot,
+    history,
+    prepare,
+    confirm,
+    cancel: () => {
+      pending = null;
+    },
   };
 }

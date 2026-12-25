@@ -12,6 +12,17 @@ const { name, version, description, license, mafiahub } = JSON.parse(
 export const addon = "r-queue-foundations";
 export const addonFile = addon + "-" + version + ".zip";
 export const filename = name + "-" + version + ".zip";
+export const pages = [
+  "index.html",
+  "queue.js",
+  "queue.css",
+  "theme.css",
+  "kit.js",
+  "fonts/marcellus.woff2",
+  "fonts/source-sans-400.woff2",
+  "fonts/source-sans-600.woff2",
+  "fonts/LICENSE.txt",
+];
 export const presets = ["public", "members", "role-restricted", "supporters"];
 export const checksum = (bytes) =>
   createHash("sha256").update(bytes).digest("hex");
@@ -106,6 +117,8 @@ export async function packAddon() {
     author: "RefuseOdd",
     mafiahub: {
       serverScripts: ["dist/server.js"],
+      clientScripts: ["dist/client.js"],
+      files: pages.map((file) => "ui/" + file),
       priority: 100,
       errorBehavior: "stop",
       resourceDependencies: [
@@ -113,7 +126,6 @@ export async function packAddon() {
         "hmp-core",
         "hmp-admin",
         "hmp-mysql",
-        "hmp-ui",
       ].map((name) => ({ name })),
     },
   };
@@ -133,7 +145,24 @@ export async function packAddon() {
     )
   )
     throw Error("Check Foundations bundle and dependencies");
+  const client = readFileSync("dist/client.js");
+  const clientBuild = buildSync({
+    entryPoints: ["client/main.ts"],
+    bundle: true,
+    target: "es2022",
+    write: false,
+    metafile: true,
+  });
+  if (
+    !client.equals(clientBuild.outputFiles[0].contents) ||
+    Object.keys(clientBuild.metafile.inputs).some(
+      (path) => !path.startsWith("client/"),
+    )
+  )
+    throw Error("Check Foundations client bundle and dependencies");
   add("dist/server.js", bundle);
+  add("dist/client.js", client);
+  for (const file of pages) add("ui/" + file, readFileSync("ui/" + file));
   add("package.json", JSON.stringify(manifest, null, 2) + "\n");
   add("LICENSE", read("LICENSE"));
   add("README.md", read("docs/foundations.md"));

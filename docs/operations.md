@@ -1,6 +1,6 @@
 # Operating R Queue
 
-This guide covers alpha.3. The staff menu and one-join boosts require the matching Foundations add-on. If you installed alpha.1, use the operations guide in that ZIP.
+This guide covers alpha.4. The staff dashboard and one-join boosts require the matching Foundations add-on. If you installed alpha.1, use the operations guide in that ZIP.
 
 ## Configuration example
 
@@ -59,7 +59,7 @@ Overflow checks have a ten-second limit including backlog. When a cached priorit
 ## Admission rules
 
 - One pending request per proven ArcaneMP account. Waiting clients get a lane position and total waiting count every ten seconds. Positions can change as roles arrive or expire.
-- With the alpha.3 [Foundations add-on](foundations.md#boost-a-player), staff can use `/queueadmin` to move a waiting player into the `boosted` lane for one join. Boosts cannot bypass Discord checks, pauses or reserved slots. Eligible boosts go first in the order staff applied them. They leave the next regular turn unchanged. Removing a boost restores the player's original arrival order within their current rank.
+- With the alpha.4 [Foundations add-on](foundations.md#boost-a-player), staff can use `/queueadmin` to move a waiting player into the `boosted` lane for one join. Boosts cannot bypass Discord checks, pauses or reserved slots. Eligible boosts go first in the order staff applied them. They leave the next regular turn unchanged. Removing a boost restores the player's original arrival order within their current rank.
 - When both regular lanes have players, the default order is two priority admissions followed by one standard admission. If only one regular lane has players, it gets every regular public turn. Highest rank wins within priority, with arrival order breaking ties. Lower paid tiers can wait indefinitely under sustained higher-tier demand. Use one paid rank to guarantee FIFO among supporters.
 - After disconnecting from an established session, a returning player gets precedence within the priority lane for three minutes, once per ten minutes. This never reserves an empty seat. Cancelled or rejected attempts earn no reconnect boost.
 - The scheduler checks every 500 ms. A released request keeps its seat while the host is deciding, even beyond 30 seconds. Once the request stops being pending, the queue allows one second for playerConnected before recycling an unclaimed seat. ArcaneMP makes the final capacity decision. Check interactions with slow allowlists and other [admission handlers](https://docs.arcane.mp/guides/players/join-and-spawn/).
@@ -89,7 +89,7 @@ Run **rqueue doctor** for the current access policy, storage checks, slot requir
 
 Status shows current online, admitting, waiting and paused values. Session totals include confirmed connections since startup (admitted), refused requests (rejected) and the largest waiting count (peakWaiting). Inherited players and released requests awaiting confirmation do not count as new admissions. Cancellations are not refusals.
 
-The list command prints full account IDs to the console. Treat nicknames as unverified. Confirm identity before changing grants. Limit log access to staff. Console events record pause changes, successful links, unlinks, grant changes and boosts. The `boost` and `unboost` events include the queue entry number and the last eight characters of the account ID. For changes made through `/queueadmin`, **Staff history** shows the operator and reason. It does not record console commands. Manual events use the last eight account ID characters. Provider events omit order and account IDs. Console events do not identify the operator. Duplicate and stale provider events produce no change log.
+The list command prints full account IDs to the console. Treat nicknames as unverified. Confirm identity before changing grants. Limit log access to staff. Console events record pause changes, successful links, unlinks, grant changes and boosts. The `boost` and `unboost` events include the queue entry number and the last eight characters of the account ID. For changes made through `/queueadmin`, **History** shows the operator and reason. It does not record console commands. Manual events use the last eight account ID characters. Provider events omit order and account IDs. Console events do not identify the operator. Duplicate and stale provider events produce no change log.
 
 | Command                           | Effect                                                                                                          |
 | --------------------------------- | --------------------------------------------------------------------------------------------------------------- |

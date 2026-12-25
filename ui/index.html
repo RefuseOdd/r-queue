@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>R Queue</title>
+<link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="queue.css">
+</head>
+<body>
+<main class="win" hidden>
+<nav class="nav"><div class="brand">R Queue</div><hr><div id="pages" style="display:contents"></div><button class="leave">Esc to close</button></nav>
+<header class="top"><h1></h1><input id="search" class="box" type="search" placeholder="Search players" aria-label="Search players" maxlength="64"><div id="pager" class="pager" hidden></div><button id="toggle" class="btn" hidden></button></header>
+<div class="stats"></div>
+<section class="list"><p id="warn" class="warnbar" hidden></p><p id="listErr" class="err list-err" hidden></p><div class="row head" id="cols"><div>Name</div><div>Lane</div><div>Waiting</div></div><div class="scroll"></div></section>
+<section class="side" hidden><h2></h2><p class="sub"></p><hr><div id="facts"></div><p id="hint" class="hint" hidden></p><label class="lab" id="noteWrap" hidden>Reason<input id="note" class="box" placeholder="Enter a reason..." maxlength="160"></label><p id="sideErr" class="err" hidden></p><div id="does"></div></section>
+<div id="sheet" class="sheet" hidden><div class="card"><h2 id="cardTitle"></h2><hr><p id="cardCopy" class="copy" hidden></p><form id="cardForm" hidden></form><p id="cardErr" class="error" hidden></p><div id="cardBtns" class="pair"></div></div></div>
+</main>
+<script src="kit.js"></script>
+<script src="queue.js"></script>
+</body>
+</html>

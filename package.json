@@ -1,12 +1,12 @@
 {
   "name": "r-queue",
-  "version": "0.1.0-alpha.3",
+  "version": "0.1.0-alpha.4",
   "private": true,
   "author": "RefuseOdd",
   "description": "R Queue - standalone priority admission for ArcaneMP",
   "scripts": {
-    "build": "esbuild src/main.ts --bundle --platform=node --target=node22 --outfile=dist/server.js && esbuild src/foundations/main.ts --bundle --platform=node --target=node22 --outfile=dist/foundations.js",
-    "check": "tsc --noEmit",
+    "build": "esbuild src/main.ts --bundle --platform=node --target=node22 --outfile=dist/server.js && esbuild src/foundations/main.ts --bundle --platform=node --target=node22 --outfile=dist/foundations.js && esbuild client/main.ts --bundle --target=es2022 --outfile=dist/client.js",
+    "check": "tsc --noEmit && tsc -p client && node --check ui/queue.js && node --check ui/kit.js",
     "test": "tsx --test test/*.test.ts",
     "verify": "npm run check && npm test && npm run build",
     "release": "npm run verify && node scripts/release.mjs && node --test scripts/release.test.mjs"

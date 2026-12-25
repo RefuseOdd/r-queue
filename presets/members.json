@@ -1,0 +1,7 @@
+{
+  "queueName": "R Queue",
+  "discord": {
+    "guildId": "REPLACE_GUILD_ID",
+    "requireMember": true
+  }
+}
